@@ -1,0 +1,84 @@
+{
+  "permissions": {
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Bash(python3 scripts/obs.py *)",
+      "Bash(python3 scripts/hostctl.py *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git -C * log *)",
+      "Bash(git -C * show *)",
+      "Edit(//@OUTBOX@/**)",
+      "Write(//@OUTBOX@/**)"
+    ],
+    "deny": [
+      "Read(**/secrets.yaml)",
+      "Read(**/mise.local.toml)",
+      "Read(**/.secrets-cache/**)",
+      "Read(**/.certs/**)",
+      "Read(**/*.tfvars)",
+      "Read(**/*.pkrvars.hcl)",
+      "Read(**/vault.yml)",
+      "Read(**/*.key)",
+      "Read(~/.config/sops/**)",
+      "Read(~/.ssh/**)",
+      "Read(~/.config/homelab-agent/**)",
+      "Bash(*secrets.yaml*)",
+      "Bash(*mise.local.toml*)",
+      "Bash(*.secrets-cache*)",
+      "Bash(*.certs*)",
+      "Bash(*homelab-agent/agent.env*)",
+      "Bash(*es-readonly.key*)",
+      "Bash(*sops*)",
+      "Bash(*age*keys*)",
+      "Bash(mise *)",
+      "Bash(ansible*)",
+      "Bash(terraform *)",
+      "Bash(packer *)",
+      "Bash(ssh *)",
+      "Bash(scp *)",
+      "Bash(curl *)",
+      "Bash(wget *)",
+      "Bash(pre-commit *)",
+      "Bash(git push*)",
+      "Bash(git commit*)",
+      "Bash(git fetch*)",
+      "Bash(git pull*)",
+      "Bash(git -C * push*)",
+      "Bash(git -C * commit*)",
+      "Bash(env)",
+      "Bash(env *)",
+      "Bash(printenv*)",
+      "WebFetch",
+      "WebSearch",
+      "Bash(*-act *)",
+      "Bash(*act_ed25519*)",
+      "Bash(*read_ed25519*)",
+      "Bash(sudo *)",
+      "Bash(pip *)",
+      "Bash(pip3 *)",
+      "Bash(npm *)",
+      "Bash(npx *)",
+      "Bash(uv *)",
+      "Bash(apt *)",
+      "Bash(apt-get *)"
+    ],
+    "blockReadsOutsideWorkingDirectories": true
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "@HOOK_COMMAND@",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

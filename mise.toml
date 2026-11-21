@@ -120,6 +120,18 @@ run = [
   "terraform validate",
 ]
 
+[tasks.obs]
+description = "Read-only telemetry with the agent's API key: mise run obs alerts | alert <id> | esql '<query>' | health"
+run = "python3 {{config_root}}/scripts/obs.py"
+
+[tasks.hostctl]
+description = "A diagnostic on a host as the AI agent's read-only account: mise run hostctl <host> <verb> (help lists the verbs)"
+run = "python3 {{config_root}}/scripts/hostctl.py"
+
+[tasks.agent]
+description = "The unattended investigation runner: mise run agent status|install|rehearse|enable|… (agent/README.md)"
+run = "python3 {{config_root}}/agent/agentctl.py"
+
 [tasks."release:dry-run"]
 description = "Show the version semantic-release would cut next"
 run = "semantic-release --no-ci --dry-run"
