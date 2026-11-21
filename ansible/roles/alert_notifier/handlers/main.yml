@@ -1,0 +1,10 @@
+---
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# A oneshot: `started` runs one poll and waits for it to finish.
+- name: Run the notifier once
+  ansible.builtin.systemd_service:
+    name: homelab-notifier.service
+    state: started

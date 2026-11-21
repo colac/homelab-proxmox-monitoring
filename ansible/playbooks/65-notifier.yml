@@ -1,0 +1,13 @@
+---
+# The alert notifier on the Raspberry Pi (group `notifier`): Kibana's alerts
+# to the private ntfy, and the healthchecks.io ping. Needs core's
+# `mise run dns:play:ntfy` (ntfy) and playbooks/60-alerting.yml (the API key).
+#
+#   mise run play playbooks/65-notifier.yml --check --diff
+#   mise run play playbooks/65-notifier.yml
+- name: Alert notifier
+  hosts: notifier
+  become: true
+  gather_facts: false
+  roles:
+    - alert_notifier

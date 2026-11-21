@@ -27,3 +27,15 @@ all:
           # Fleet policy (group_vars/all.yml fleet_agent_policies): System +
           # Pi-hole's logs, no Docker.
           elastic_agent_policy: dns
+        # Core's Raspberry Pi resolver (homelab-proxmox/dns, primary). The
+        # user from core's dns/raspberry-pi first-boot files, with sudo.
+        pihole-pi:
+          ansible_host: 192.168.1.53
+          ansible_user: CHANGE_ME
+          ansible_become: true
+          elastic_agent_policy: dns
+    # The alert notifier (playbooks/65-notifier.yml) runs next to core's
+    # private ntfy (homelab-proxmox dns/, group ntfy): the Pi.
+    notifier:
+      hosts:
+        pihole-pi: {}

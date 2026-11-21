@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab-proxmox-monitoring, role alert_notifier).
+[Unit]
+Description=Poll Kibana's alerts every {{ alert_notifier_interval }}
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec={{ alert_notifier_interval }}
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

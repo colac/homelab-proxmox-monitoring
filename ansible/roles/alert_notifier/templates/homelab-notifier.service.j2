@@ -1,0 +1,23 @@
+# Managed by Ansible (homelab-proxmox-monitoring, role alert_notifier).
+[Unit]
+Description=Homelab alert notifier: Kibana alerts to the private ntfy
+Wants=network-online.target
+After=network-online.target ntfy.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/lib/homelab-notifier/notifier.py
+EnvironmentFile=/etc/homelab-notifier/notifier.env
+# Root-only files on disk; systemd hands them to this service only.
+LoadCredential=es-key:/etc/homelab-notifier/es-api.key
+LoadCredential=healthchecks-url:/etc/homelab-notifier/healthchecks.url
+LoadCredential=ntfy-token:{{ alert_notifier_ntfy_token_file }}
+LoadCredential=actions-token:{{ alert_notifier_actions_token_file }}
+DynamicUser=yes
+StateDirectory=homelab-notifier
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+MemoryMax=64M
+TimeoutStartSec=60
+Nice=5
