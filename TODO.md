@@ -57,14 +57,15 @@ given up (APM, tracing, the OTel demo).
       over but never delete, so the 100 GB data disk (`data_disk_size`, not
       `disk0_size`) fills eventually. Needs a delete phase sized against real
       ingest, which means measuring first
-- [ ] **Alerting rules.** Kibana alerting is available but nothing is
-      configured. The three that matter first are in RUNBOOK.md
-- [ ] **Watch DNS.** Core now runs Pi-hole as code: `pihole-ct` at
-      `192.168.1.153` (live), and later a Raspberry Pi at `.53`. Nothing
-      monitors either. Add them to `inventory/hosts.yml` as agent targets —
-      the Elastic Agent in an unprivileged LXC needs checking first.
-      `pihole-ct` enrolled and healthy on `dns-agents-policy` (2026-10-08);
-      the Pi and the Proxmox node remain. Steps,
+- [ ] **Alerting rules.** Written (2026-11-19, not applied yet): eleven
+      ES|QL rules in `roles/kibana_alerting`, a notifier on the Pi that
+      publishes them to core's private ntfy, and a test rule. Steps in
+      [docs/ai-ops/deployment.md](docs/ai-ops/deployment.md). Tick once a
+      real run creates the rules and the test alert reaches the phone
+- [ ] **Watch DNS and the Proxmox node.** Both Pi-holes are agent targets,
+      healthy on `dns-agents-policy` (`pihole-ct` 2026-10-08, `pihole-pi`
+      2026-11-18); the `pihole-silent` rule covers DNS. The Proxmox node
+      remains. Steps,
       with the Proxmox node: [docs/rollout-pve-and-pihole.md](docs/rollout-pve-and-pihole.md)
 - [ ] **OSQuery, Elastic Defend, Elastic Security.** The reason for choosing
       Elastic over Prometheus in the first place. All need Fleet working first
@@ -89,9 +90,12 @@ given up (APM, tracing, the OTel demo).
       what to remove
 - [ ] **A dedicated Proxmox token for this repo** (`terraform@pve!terraform-monitoring`)
       so revoking the workloads one cannot break this one
-- [ ] **A read-only agent identity.** A separate age key and a
-      `PVEAuditor`-only token an AI agent could use for `plan`/healthcheck,
-      with `apply` and `play` kept for the human
+- [ ] **AI agent identities.** Written (2026-11-20, not applied): the
+      `homelab-agent-readonly` API key and `scripts/obs.py`; core's
+      `colac.homelab.agent_access` on every Linux host with
+      `scripts/hostctl.py`; `homelab-agent@pve` on Proxmox. Steps 3 to 5 of
+      [docs/ai-ops/deployment.md](docs/ai-ops/deployment.md). Next: the L2
+      approval flow in the runner
 - [ ] **Enable the commented-out pre-commit hooks.** `ansible-lint`,
       `yamllint` and `gitleaks` are configured but disabled in
       `.pre-commit-config.yaml`; `ansible-lint` passes at the production

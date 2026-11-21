@@ -308,13 +308,55 @@ that one needs building by hand in Kibana. Tracked in
 
 ## Alerting
 
-Kibana's built-in alerting (**Observability → Alerts → Manage rules**).
-Nothing is configured out of the box. The three worth having first:
+Rules are code: `ansible/roles/kibana_alerting/defaults/main.yml` (eleven
+ES|QL rules: hosts silent, disks, memory, load, Nextcloud, TrueNAS, ZFS,
+DNS, SSH failures). Kibana's Basic licence cannot push, so a notifier on the
+Raspberry Pi polls the alerts every minute and publishes them to the private
+ntfy that core's `dns/` (group `ntfy`) runs there; the Pi rings a public doorbell for the
+phone. The design: [docs/ai-ops/architecture.md](docs/ai-ops/architecture.md);
+using it: [docs/ai-ops/operations.md](docs/ai-ops/operations.md).
 
-1. An agent stops reporting — Fleet shows it offline; a metric-threshold rule
-   on `system.cpu` document count catches the same thing.
-2. Nextcloud or TrueNAS free space crossing a threshold.
-3. Pool health from the TrueNAS metrics.
+```text
+Kibana rules ─▶ .alerts-* ◀── notifier (Pi, every minute) ─▶ private ntfy (Pi, tailnet only)
+                                     │ healthchecks.io ping            │            │
+                                     ▼                                 ▼            ▼
+                              dead-man's switch              phone (Tailscale)   runner (laptop) ─▶ /investigate
+                                                             ▲ doorbell on ntfy.sh when it is off
+```
+
+Order, the first time (each step's play checks the one before):
+
+1. Core: `mise run dns:play:ntfy` (Tailscale, ntfy, doorbell; core's
+   `dns/NTFY.md` has the phone's setup).
+2. `mise run play playbooks/60-alerting.yml --check`: runs every query
+   against the live data and prints what would fire now and the plan. Then
+   without `--check`. It also mints two read-only API keys (notifier,
+   agent) into `ansible/.secrets-cache/`.
+3. Optional: a healthchecks.io check, its ping URL as `healthchecks_ping_url`
+   in `secrets.yaml` (`mise run secrets:edit`).
+4. `mise run play playbooks/65-notifier.yml`. Its first poll publishes
+   every alert active now.
+
+Test the whole path with a rule that fires at once:
+
+```bash
+mise run play playbooks/60-alerting.yml -e kibana_alerting_test=present
+#   warning: the phone gets it with an Investigate button
+#   -e kibana_alerting_test_severity=critical: investigated without asking
+mise run play playbooks/60-alerting.yml -e kibana_alerting_test=absent    # then "Recovered"
+```
+
+On the Pi: `journalctl -u homelab-notifier` (one line per change of state),
+`journalctl -u ntfy-doorbell` (why each message rang or not). From the
+laptop: `mise run obs alerts`.
+
+Known limits: an absence rule cannot fire for something never seen, and
+recovers once the source has been silent longer than its window (7 days for
+`host-silent`). Nothing fires while Elasticsearch or Kibana is down: the
+notifier reports an unreachable Elasticsearch itself, and the
+healthchecks.io ping covers the Pi and the notifier. Not covered until the
+data exists: the Proxmox host, certificate expiry, SMART. TrueNAS's own
+email alerts stay on.
 
 ## Proxmox host (the next step)
 

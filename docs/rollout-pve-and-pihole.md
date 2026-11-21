@@ -8,7 +8,8 @@ Status as of 2026-11-10. Run the steps in order. Each step is marked:
 Where it stands:
 
 - **Part A** is done for the container (1 GB, `dns-agents-policy`, agent
-  healthy); both branches are merged. A6 waits for the Raspberry Pi.
+  healthy); both branches are merged. A6, the Raspberry Pi, is done too
+  (2026-11-18: agent healthy on `dns-agents-policy`).
 - **Parts B, C and D** are not started: the node has no agent and no metric
   server, and nothing listens on `:4318`.
 
@@ -114,7 +115,7 @@ There's no need to re-enroll.
 If it ever turns unhealthy, look inside the container: `pct enter 103`, then
 `elastic-agent status` and `journalctl -u elastic-agent -n 100`.
 
-### A6 Later — the Raspberry Pi (`pihole-pi`, .53)
+### A6 The Raspberry Pi (`pihole-pi`, .53) — done 2026-11-18
 
 It's the same as A4, with a different `hosts.yml` entry: its own user,
 `ansible_become: true`, and `elastic_agent_policy: dns`. The role picks the
