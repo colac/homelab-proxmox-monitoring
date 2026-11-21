@@ -1,0 +1,89 @@
+---
+# Read-only API keys (kibana_alerting_api_keys), minted once and cached on
+# the controller like the Fleet tokens: machine state, not secrets.yaml.
+# The notifier's goes to the Pi (alert_notifier); the agent's goes to the
+# laptop (`mise run agent install`).
+
+- name: Ensure the secrets cache directory exists
+  ansible.builtin.file:
+    path: "{{ es_secrets_local_cache_dir }}"
+    state: directory
+    mode: "0700"
+  delegate_to: localhost
+  become: false
+
+- name: Check for cached API keys
+  ansible.builtin.stat:
+    path: "{{ es_secrets_local_cache_dir }}/{{ item.file }}"
+  loop: "{{ kibana_alerting_api_keys }}"
+  loop_control:
+    label: "{{ item.file }}"
+  delegate_to: localhost
+  become: false
+  register: _kibana_alerting_key_cached
+
+- name: Mint the missing API keys
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ es_http_port }}/_security/api_key"
+    method: POST
+    user: elastic
+    password: "{{ es_elastic_password }}"
+    force_basic_auth: true
+    ca_path: "{{ elastic_base_dir }}/elasticsearch/certs/ca.crt"
+    body_format: json
+    body: >-
+      {{ {'name': item.item.name,
+          'role_descriptors': item.item.role_descriptors,
+          'metadata': {'managed-by': 'ansible', 'repo': 'homelab-proxmox-monitoring'}} }}
+    status_code: 200
+  loop: "{{ _kibana_alerting_key_cached.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+  when: not item.stat.exists
+  register: _kibana_alerting_key_minted
+  delegate_to: "{{ groups['elasticsearch'][0] }}"
+  no_log: true
+
+- name: Cache the new API keys
+  ansible.builtin.copy:
+    content: "{{ item.json.encoded }}"
+    dest: "{{ es_secrets_local_cache_dir }}/{{ item.item.item.file }}"
+    mode: "0600"
+  loop: "{{ _kibana_alerting_key_minted.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.item.file | default('skipped') }}"
+  delegate_to: localhost
+  become: false
+  no_log: true
+  when: not (item.skipped | default(false)) and not ansible_check_mode
+
+# 404 is fine: the alerts index appears with the first alert. 403 means the
+# key cannot read it (.internal.alerts-* treated as restricted, for one).
+- name: Check each key can read the alerts
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ es_http_port }}/.alerts-stack.alerts-default/_search?size=0"
+    headers:
+      Authorization: "ApiKey {{ lookup('ansible.builtin.file', es_secrets_local_cache_dir ~ '/' ~ item.file) }}"
+    ca_path: "{{ elastic_base_dir }}/elasticsearch/certs/ca.crt"
+    status_code: [200, 404]
+  loop: "{{ kibana_alerting_api_keys }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: "{{ groups['elasticsearch'][0] }}"
+  when: not ansible_check_mode
+  no_log: true
+
+- name: Check the agent's key can query telemetry
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ es_http_port }}/_query"
+    method: POST
+    headers:
+      Authorization: "ApiKey {{ lookup('ansible.builtin.file', es_secrets_local_cache_dir ~ '/agent_readonly_api_key.txt') }}"
+    ca_path: "{{ elastic_base_dir }}/elasticsearch/certs/ca.crt"
+    body_format: json
+    body:
+      query: "FROM metrics-system.cpu-* | LIMIT 1"
+    status_code: 200
+  delegate_to: "{{ groups['elasticsearch'][0] }}"
+  when: not ansible_check_mode
+  no_log: true

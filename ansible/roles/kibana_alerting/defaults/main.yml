@@ -1,0 +1,254 @@
+---
+# Kibana alert rules as code (docs/ai-ops/architecture.md), and the two
+# read-only API keys that read their alerts.
+#
+# Every rule is ES|QL (rule type .es-query, groupBy row): it fires when the
+# query returns rows, one alert per row, identified by the last STATS … BY
+# columns. So every query ends in `STATS … BY <stable key>` (then WHERE).
+# Kibana applies the time window itself: never filter @timestamp for it.
+#
+# Fields:
+#   slug         stable id; the rule's Kibana id is derived from it, and the
+#                notifier and runner see it as the tag rule:<slug>
+#   severity     critical | warning | info (tag severity:<level>): critical
+#                rings the phone at priority 5 and is investigated at once
+#   interval     how often the rule runs
+#   window_size, window_unit   the time range the query sees (s|m|h|d)
+#   consecutive  runs that must match before the alert is raised
+#   why          what it means, for the human and for /investigate
+#   start        where an investigation starts
+#   state        present (default) | absent: absent deletes the rule
+
+# Thresholds, overridable from group_vars.
+kibana_alerting_silent_minutes: 10
+kibana_alerting_disk_pct: 85
+kibana_alerting_memory_pct: 92
+kibana_alerting_load_norm5: 1.5
+kibana_alerting_disk_temp_c: 55
+kibana_alerting_ssh_failures: 20
+
+kibana_alerting_rules:
+  - slug: host-silent
+    name: Host silent
+    severity: critical
+    interval: 1m
+    window_size: 7
+    window_unit: d
+    consecutive: 1
+    why: >-
+      A host sent no System metrics for {{ kibana_alerting_silent_minutes }}
+      minutes: the host is down, or its Elastic Agent is.
+    start: Can the host be reached (ping, SSH)? Then `elastic-agent status` on it.
+    esql: >-
+      FROM metrics-system.cpu-*
+      | STATS last_seen = MAX(@timestamp) BY host.name
+      | WHERE last_seen < NOW() - {{ kibana_alerting_silent_minutes }} minutes
+
+  - slug: disk-usage
+    name: Filesystem filling up
+    severity: warning
+    interval: 5m
+    window_size: 15
+    window_unit: m
+    consecutive: 1
+    why: A filesystem is above {{ kibana_alerting_disk_pct }} % used.
+    start: The biggest directories on that mount, and what grew recently (Docker images, logs, backups).
+    esql: >-
+      FROM metrics-system.filesystem-*
+      | STATS used_pct = ROUND(MAX(system.filesystem.used.pct) * 100, 1)
+          BY host.name, system.filesystem.mount_point
+      | WHERE used_pct > {{ kibana_alerting_disk_pct }}
+
+  - slug: memory-pressure
+    name: Memory pressure
+    severity: warning
+    interval: 5m
+    window_size: 15
+    window_unit: m
+    consecutive: 2
+    why: Actual memory use averaged above {{ kibana_alerting_memory_pct }} % for 15 minutes.
+    start: Per-process memory on the host (metrics-system.process-*), then OOM kills in the syslog.
+    esql: >-
+      FROM metrics-system.memory-*
+      | STATS used_pct = ROUND(AVG(system.memory.actual.used.pct) * 100, 1) BY host.name
+      | WHERE used_pct > {{ kibana_alerting_memory_pct }}
+
+  - slug: load-high
+    name: Load high
+    severity: warning
+    interval: 5m
+    window_size: 15
+    window_unit: m
+    consecutive: 2
+    why: The 5-minute load per CPU averaged above {{ kibana_alerting_load_norm5 }} for 15 minutes.
+    start: Top processes by CPU on the host (metrics-system.process-*), and I/O wait.
+    esql: >-
+      FROM metrics-system.load-*
+      | STATS load5 = ROUND(AVG(system.load.norm.5), 2) BY host.name
+      | WHERE load5 > {{ kibana_alerting_load_norm5 }}
+
+  # The exporter scrapes Nextcloud through Caddy by its public name, so this
+  # is end to end: DNS, TLS, Caddy, Nextcloud.
+  - slug: nextcloud-down
+    name: Nextcloud down
+    severity: critical
+    interval: 1m
+    window_size: 1
+    window_unit: d
+    consecutive: 2
+    why: >-
+      The Nextcloud exporter reported nextcloud_up below 1, or nothing, in the
+      last {{ kibana_alerting_silent_minutes }} minutes.
+    start: The Nextcloud VM's containers (nextcloud-aio-*), then Caddy's logs.
+    esql: >-
+      FROM metrics-prometheus.collector-*
+      | WHERE prometheus.nextcloud_up.value IS NOT NULL
+      | EVAL service = "nextcloud",
+             recent = @timestamp > NOW() - {{ kibana_alerting_silent_minutes }} minutes
+      | STATS up = MIN(CASE(recent, prometheus.nextcloud_up.value)),
+              last_seen = MAX(@timestamp) BY service
+      | WHERE up < 1 OR up IS NULL
+          OR last_seen < NOW() - {{ kibana_alerting_silent_minutes }} minutes
+
+  - slug: truenas-silent
+    name: TrueNAS silent
+    severity: critical
+    interval: 5m
+    window_size: 1
+    window_unit: d
+    consecutive: 1
+    why: No TrueNAS metric arrived for 15 minutes.
+    start: Is TrueNAS up? Then its Graphite exporter setting (a TrueNAS update undoes netdata.conf).
+    esql: >-
+      FROM metrics-prometheus.collector-*
+      | WHERE prometheus.zfs_pool.value IS NOT NULL
+      | EVAL service = "truenas"
+      | STATS last_seen = MAX(@timestamp) BY service
+      | WHERE last_seen < NOW() - 15 minutes
+
+  - slug: zfs-pool-unhealthy
+    name: ZFS pool unhealthy
+    severity: critical
+    interval: 5m
+    window_size: 10
+    window_unit: m
+    consecutive: 1
+    why: A ZFS pool reports a state other than online.
+    start: zpool status on TrueNAS, and its own alerts.
+    esql: >-
+      FROM metrics-prometheus.collector-*
+      | WHERE prometheus.zfs_pool.value > 0 AND prometheus.labels.state != "online"
+      | STATS samples = COUNT(*) BY prometheus.labels.pool, prometheus.labels.state
+
+  - slug: truenas-space
+    name: TrueNAS dataset filling up
+    severity: warning
+    interval: 5m
+    window_size: 15
+    window_unit: m
+    consecutive: 1
+    why: A TrueNAS mountpoint is above {{ kibana_alerting_disk_pct }} % used.
+    start: Snapshots and their retention on that dataset, then what grew.
+    esql: >-
+      FROM metrics-prometheus.collector-*
+      | WHERE prometheus.disk_bytes_used.value IS NOT NULL
+          OR prometheus.disk_bytes_avail.value IS NOT NULL
+      | STATS used = MAX(prometheus.disk_bytes_used.value),
+              avail = MAX(prometheus.disk_bytes_avail.value)
+          BY prometheus.labels.mountpoint
+      | EVAL used_pct = ROUND(used / (used + avail) * 100, 1)
+      | WHERE used_pct > {{ kibana_alerting_disk_pct }}
+
+  - slug: disk-temperature
+    name: Disk hot
+    severity: warning
+    interval: 5m
+    window_size: 15
+    window_unit: m
+    consecutive: 2
+    why: A disk is above {{ kibana_alerting_disk_temp_c }} °C.
+    start: The disk's SMART data on TrueNAS, and the room and case airflow.
+    esql: >-
+      FROM metrics-prometheus.collector-*
+      | STATS temp = MAX(prometheus.disk_temperature.value) BY prometheus.labels.serial
+      | WHERE temp > {{ kibana_alerting_disk_temp_c }}
+
+  # Both resolvers together: the failover may see no queries for a while,
+  # because clients prefer the primary. A dead Pi-hole host is host-silent.
+  - slug: pihole-silent
+    name: DNS silent
+    severity: critical
+    interval: 5m
+    window_size: 1
+    window_unit: d
+    consecutive: 1
+    why: No Pi-hole logged a DNS query for 15 minutes.
+    start: pihole-FTL on both resolvers (systemctl status), then dig against each.
+    esql: >-
+      FROM logs-pihole-*
+      | EVAL service = "pihole"
+      | STATS last_seen = MAX(@timestamp) BY service
+      | WHERE last_seen < NOW() - 15 minutes
+
+  - slug: ssh-auth-failures
+    name: SSH login failures
+    severity: info
+    interval: 5m
+    window_size: 15
+    window_unit: m
+    consecutive: 1
+    why: More than {{ kibana_alerting_ssh_failures }} failed logins on a host in 15 minutes.
+    start: Source addresses in logs-system.auth-*.
+    esql: >-
+      FROM logs-system.auth-*
+      | WHERE event.outcome == "failure"
+      | STATS failures = COUNT(*) BY host.name
+      | WHERE failures > {{ kibana_alerting_ssh_failures }}
+
+# A rule that fires at once and keeps firing while any host sends CPU
+# metrics: tests the whole path (Kibana → notifier → phone → runner).
+#   mise run play playbooks/60-alerting.yml -e kibana_alerting_test=present
+#   … -e kibana_alerting_test_severity=critical   (investigated at once)
+#   mise run play playbooks/60-alerting.yml -e kibana_alerting_test=absent
+kibana_alerting_test: absent
+kibana_alerting_test_severity: warning
+kibana_alerting_test_rule:
+  slug: test-alert
+  name: Test alert
+  severity: "{{ kibana_alerting_test_severity }}"
+  state: "{{ kibana_alerting_test }}"
+  interval: 1m
+  window_size: 5
+  window_unit: m
+  consecutive: 1
+  why: >-
+    A test. It fires while any host sends CPU metrics, so nothing is wrong:
+    the investigation should say so and propose deleting the rule.
+  start: Nothing to fix. Confirm the CPU metrics are flowing and stop.
+  esql: >-
+    FROM metrics-system.cpu-*
+    | EVAL service = "test"
+    | STATS samples = COUNT(*) BY service
+    | WHERE samples > 0
+
+# Read-only API keys, minted once and cached in es_secrets_local_cache_dir
+# like the Fleet tokens. Delete the file and re-run to rotate (then
+# invalidate the old key: GET /_security/api_key?name=<name>).
+kibana_alerting_api_keys:
+  # The notifier on the Pi: reads the alerts, nothing else.
+  - name: homelab-notifier
+    file: notifier_api_key.txt
+    role_descriptors:
+      notifier:
+        indices:
+          - names: [".alerts-stack.alerts-*", ".internal.alerts-stack.alerts-*"]
+            privileges: [read]
+  # obs.py, for /investigate and the runner: telemetry and alerts.
+  - name: homelab-agent-readonly
+    file: agent_readonly_api_key.txt
+    role_descriptors:
+      readonly:
+        cluster: [monitor]
+        indices:
+          - names: ["metrics-*", "logs-*", ".alerts-*", ".internal.alerts-*"]
+            privileges: [read, view_index_metadata]
