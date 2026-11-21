@@ -94,6 +94,9 @@ case $profile in
       nextcloud_domain acme_email cloudflare_dns_api_token nextcloud_serverinfo_token
     # Only read once exporters_pve_enabled is true (group_vars/monitoring.yml).
     want pve_exporter_token_id pve_exporter_token_secret
+    # The alert notifier's dead-man's switch (roles/alert_notifier); empty =
+    # no ping.
+    want healthchecks_ping_url
     put ELASTIC_PASSWORD elastic_password
     put KIBANA_SYSTEM_PASSWORD kibana_system_password
     put KIBANA_ENCRYPTION_KEY kibana_encryption_key
@@ -103,6 +106,7 @@ case $profile in
     put NEXTCLOUD_SERVERINFO_TOKEN nextcloud_serverinfo_token
     put PVE_EXPORTER_TOKEN_ID pve_exporter_token_id
     put PVE_EXPORTER_TOKEN_SECRET pve_exporter_token_secret
+    put HEALTHCHECKS_PING_URL healthchecks_ping_url
     ;;
   *)
     echo "sops-exec: unknown profile '$profile' (this repo has: terraform, ansible)" >&2
