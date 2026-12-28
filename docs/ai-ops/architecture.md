@@ -43,7 +43,7 @@ Kibana rules (60-alerting.yml) ──▶ .alerts-stack.alerts-default
 
 | Component | Runs on | Repo, path | Does |
 |---|---|---|---|
-| Alert rules | Kibana | monitoring `roles/kibana_alerting` | Eleven ES\|QL rules, validated against live data before any change; a test rule on demand |
+| Alert rules | Kibana | monitoring `roles/kibana_alerting` | Eight live ES\|QL rules (three more parked until TrueNAS sends their data), validated against live data before any change; a test rule on demand |
 | Notifier | Pi, systemd timer | monitoring `roles/alert_notifier` | Alerts-as-data → private ntfy, once per change of state; "Elasticsearch unreachable"; healthchecks.io ping |
 | Private ntfy | Pi | core `dns/` (role `ntfy`) | Deny-all access rules, five users, 72 h cache, loopback only |
 | Tailscale serve | Pi | core `dns/` (role `tailscale`) | HTTPS to the tailnet only; never Funnel; `--accept-dns=false` |
@@ -164,7 +164,7 @@ and the human's verdict was "accepted". Until then every host has
 | # | Decision | When |
 |---|---|---|
 | D1 | ntfy in two parts: content-free doorbell on ntfy.sh, details on a private server; healthchecks.io dead-man's switch | 2026-11-17, after a trial with the phone |
-| D2 | The private ntfy on the Pi, native package, tailnet only via `tailscale serve`; credentials generated, not in sops | 2026-11-15; built 2026-11-19 |
+| D2 | The private ntfy on the Pi, native package, tailnet only via `tailscale serve`; credentials generated, never typed, kept encrypted in core's `dns/secrets.yaml` (until 2026-11-21: a plaintext cache) | 2026-11-15; built 2026-11-19; credentials into sops 2026-11-21 |
 | D3 | The Pi as the independent ops host: DNS, ntfy, doorbell, notifier; later a second Tailscale subnet router | 2026-11-15 |
 | D4 | The Pi built from cloud-init files on its boot partition, then Ansible | 2026-11-18 |
 | D5 | Unattended investigations allowed, behind the runner's limits, notifications and Handoff; on the laptop | 2026-11-15; built 2026-11-18 |

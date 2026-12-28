@@ -84,7 +84,7 @@ then `=absent`.
 
 | Credential | Where it lives | Rotate |
 |---|---|---|
-| ntfy passwords, tokens, doorbell topic | core `dns/ansible/.secrets-cache/` | Delete the file, `mise run dns:play:ntfy` (core), then `mise run agent install` here and the phone's settings ([dns/NTFY.md](https://github.com/colac/homelab-proxmox/blob/main/dns/NTFY.md#rotate-a-credential)) |
+| ntfy phone password, tokens, doorbell topic | core `dns/secrets.yaml` (`ntfy_*`) | `mise run secrets:generate <key>` (core), commit, `mise run dns:play:ntfy`, then `mise run agent install` here and the phone's settings ([dns/NTFY.md](https://github.com/colac/homelab-proxmox/blob/main/dns/NTFY.md#rotate-a-credential)) |
 | Elasticsearch keys (`notifier`, `agent-readonly`) | `ansible/.secrets-cache/` | Delete the file, `60-alerting.yml`, then `65-notifier.yml` or `mise run agent install`; invalidate the old key in Kibana → API keys |
 | The agent's SSH keys | `~/.config/homelab-agent/ssh/` | Delete `read_ed25519*` (or `act_…`), `mise run agent install`, re-run the four agent-access plays |
 | Proxmox tokens (expire after a year) | the MCP client; `agent.env` | On the node: `pveum user token remove homelab-agent@pve <token>`, re-run `configure.sh` |

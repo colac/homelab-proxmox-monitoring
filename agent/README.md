@@ -47,14 +47,16 @@ mise run agent rehearse       # one short run; a notification at start and end
 
 For real alerts, in this order:
 
-1. Core's `mise run dns:play:ntfy` (the private ntfy), then this repo's
+1. Core's `mise run secrets:generate` and `mise run dns:play:ntfy` (the
+   private ntfy), then this repo's
    `60-alerting.yml` and `65-notifier.yml` (RUNBOOK.md § Alerting).
 2. `scripts/obs.py` and `.claude/skills/investigate/` on `main` on GitHub:
    the runner works in its own clones of `main`, not in this checkout.
 3. `mise run agent install` again. It copies the read-only key and the CA
-   from this checkout, reads the ntfy address and tokens from core's
-   `dns/ansible/.secrets-cache/`, and switches `AGENT_NOTIFY` to `ntfy` the
-   first time it finds them. It prints which keys it set, never their
+   from this checkout, decrypts the `runner` and `actions` tokens from
+   core's `dns/secrets.yaml` (your age key), finds the ntfy address in the
+   laptop's `tailscale status`, and switches `AGENT_NOTIFY` to `ntfy` the
+   first time it has them. It prints which keys it set, never their
    values. The laptop must be on the tailnet.
 4. `status` must say "ready for alerts: yes"; then `mise run agent enable`.
 

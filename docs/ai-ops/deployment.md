@@ -5,39 +5,48 @@ describes. Each step names the repo to run it from and how to check it
 worked; tick the boxes as you go. Every play checks that the one before it
 ran, so a step done out of order stops with the command to run first.
 
-Status on 2026-11-20: the code is written and tested offline (fake servers,
-lint); nothing below has run yet. Repos: core is `homelab-proxmox`,
+Status on 2026-11-22: step 1 is applied (the private ntfy runs and the
+phone is subscribed; its test send is still to do), and step 2's `--check`
+is clean against live data. Repos: core is `homelab-proxmox`,
 monitoring is `homelab-proxmox-monitoring`, workloads is
 `homelab-proxmox-workloads`, all under `~/git-repos/`.
 
 ## 0. Before you start
 
-- [ ] Commit both repos' changes on branches (Claude can do it when you
+- [x] Commit both repos' changes on branches (Claude can do it when you
   ask). The plays below run from your checkouts, so they work before the
   merge; steps 6 and 7 need it merged.
-- [ ] On the laptop: `sudo tailscale serve --https=8443 off` (the old trial).
-- [ ] In the phone's ntfy app: remove the trial server's subscriptions and
+- [x] On the laptop: `sudo tailscale serve --https=8443 off` (the old trial).
+- [x] In the phone's ntfy app: remove the trial server's subscriptions and
   user.
 
 ## 1. The private ntfy on the Pi (core)
 
 ```bash
 cd ~/git-repos/homelab-proxmox
+mise run secrets:generate               # the ntfy keys, into dns/secrets.yaml
+git add dns/secrets.yaml && git commit -m "feat(dns): generate the ntfy credentials"
 mise run dns:inventory                  # pihole-pi under both pihole and ntfy
 mise run dns:play:ntfy --check --diff
 mise run dns:play:ntfy
 ```
 
-- [ ] The play stops once, asking you to log the Pi in to the tailnet:
+- [x] `secrets:generate` names six keys (`ntfy_phone_password`,
+  `ntfy_doorbell_topic`, four `ntfy_*_token`) and no values;
+  `mise run secrets:check` then passes the `ntfy` profile. Delete
+  `dns/ansible/.secrets-cache/`: the plaintext copies from the first
+  `--check` are no longer used.
+
+- [x] The play stops once, asking you to log the Pi in to the tailnet:
   `ssh <user>@192.168.1.53 sudo tailscale up --hostname=pihole-pi --accept-dns=false`,
   open the URL it prints, then in the Tailscale admin console disable key
   expiry for `pihole-pi`. Re-run the play.
-- [ ] If it stops again about HTTPS: admin console → DNS → enable MagicDNS
+- [x] If it stops again about HTTPS: admin console → DNS → enable MagicDNS
   and "HTTPS Certificates". Re-run.
-- [ ] Set up the phone: [core's dns/NTFY.md](https://github.com/colac/homelab-proxmox/blob/main/dns/NTFY.md#set-up-the-phone-android)
-  (doorbell topic, the `phone` user, two subscriptions). The values are in
-  `dns/ansible/.secrets-cache/`: `ntfy-doorbell-topic`, `ntfy-base-url`,
-  `ntfy-phone.password`.
+- [x] Set up the phone: [core's dns/NTFY.md](https://github.com/colac/homelab-proxmox/blob/main/dns/NTFY.md#set-up-the-phone-android)
+  (doorbell topic, the `phone` user, two subscriptions). The topic and the
+  password are in `mise run secrets:edit dns` (`ntfy_doorbell_topic`,
+  `ntfy_phone_password`); the server's address is the play's last message.
 - [ ] **Check:** the test `curl` in that runbook reaches the phone; with the
   phone on Proton, the doorbell rings within seconds.
 
@@ -48,21 +57,23 @@ cd ~/git-repos/homelab-proxmox-monitoring
 mise run play playbooks/60-alerting.yml --check
 ```
 
-- [ ] The check runs every rule's query against the live data. Field names
+- [x] The check runs every rule's query against the live data. Field names
   come from the integrations' documentation, so a rule may fail here: send
   the output to Claude to fix. It also prints how many rows each query
   returns now; any non-zero rule fires as soon as it exists (`host-silent`
   for a host silent in the last 7 days, for example).
-- [ ] `mise run play playbooks/60-alerting.yml`. **Check:** Kibana → Stack
-  Management → Rules shows eleven rules tagged `managed-by:ansible`; a
+- [x] `mise run play playbooks/60-alerting.yml`. **Check:** Kibana → Stack
+  Management → Rules shows eight rules tagged `managed-by:ansible`; a
   second run reports every rule "unchanged".
-- [ ] Optional, recommended: a free check on healthchecks.io (period 1 min,
+- [x] Optional, recommended: a free check on healthchecks.io (period 1 min,
   grace 10 min), its ping URL as `healthchecks_ping_url` in
   `mise run secrets:edit`.
-- [ ] `mise run play playbooks/65-notifier.yml`. **Check:** on the Pi,
-  `journalctl -u homelab-notifier` shows a poll a minute; healthchecks.io
-  turns green.
-- [ ] Test alert: `mise run play playbooks/60-alerting.yml -e kibana_alerting_test=present`.
+- [x] `mise run play playbooks/65-notifier.yml`. **Check:** on the Pi,
+  `journalctl -u homelab-notifier` shows the service starting and
+  finishing once a minute, with nothing in between: it logs only alerts
+  that fire or recover, an unreachable Elasticsearch and a failed
+  healthchecks.io ping. healthchecks.io (if set) turns green.
+- [x] Test alert: `mise run play playbooks/60-alerting.yml -e kibana_alerting_test=present`.
   **Check:** within two minutes the phone gets "WARNING: Test alert" with
   the buttons Rule in Kibana and Investigate (and the doorbell if the phone
   is on Proton). Leave it on for step 7.
@@ -73,10 +84,12 @@ mise run play playbooks/60-alerting.yml --check
 mise run agent install
 ```
 
-- [ ] **Check:** it says it created the `read` and `act` keys in
-  `~/.config/homelab-agent/ssh/`, set `AGENT_NTFY_URL`, `AGENT_NTFY_TOKEN`,
-  `AGENT_NTFY_ACTION_TOKEN` and `AGENT_NOTIFY`, and copied the read-only
-  Elasticsearch key. `mise run obs alerts` lists the test alert.
+- [ ] **Check**, with Tailscale on (it finds the ntfy address there, and
+  decrypts the tokens from core's `dns/secrets.yaml`): it says it created
+  the `read` and `act` keys in `~/.config/homelab-agent/ssh/`, set
+  `AGENT_NTFY_URL`, `AGENT_NTFY_TOKEN`, `AGENT_NTFY_ACTION_TOKEN` and
+  `AGENT_NOTIFY`, and copied the read-only Elasticsearch key.
+  `mise run obs alerts` lists the test alert.
 
 ## 4. The AI account on every Linux host
 

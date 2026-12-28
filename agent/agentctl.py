@@ -65,6 +65,13 @@ REPO_KEYS = {
     "workloads": ("AGENT_REPO_WORKLOADS", "homelab-proxmox-workloads"),
 }
 SEVERITY = {"info": 0, "warning": 1, "critical": 2}
+# The private ntfy (core's dns/NTFY.md, "What other repos rely on"): the
+# Pi's tailnet host name and the port `tailscale serve` publishes, and the
+# keys of the runner's and the buttons' tokens in core's dns/secrets.yaml.
+NTFY_TAILNET_HOST = "pihole-pi"
+NTFY_HTTPS_PORT = 8443
+NTFY_SECRETS = (("AGENT_NTFY_TOKEN", "ntfy_runner_token"),
+                ("AGENT_NTFY_ACTION_TOKEN", "ntfy_actions_token"))
 
 DEFAULTS = {
     "AGENT_BRANCH": "main",
@@ -334,7 +341,8 @@ def readiness(cfg, for_alerts: bool) -> list[str]:
                 missing.append(f"{key} ({cfg[key]}) does not exist")
         if cfg.get("AGENT_ALERT_SOURCE") == "ntfy" and not ntfy_ready(cfg):
             missing.append("AGENT_NTFY_URL and AGENT_NTFY_TOKEN are not set: run core's "
-                           "`mise run dns:play:ntfy`, then `agentctl install` again")
+                           "`mise run secrets:generate` and `mise run dns:play:ntfy`, then "
+                           "`mise run agent install` again with Tailscale on")
     return missing
 
 
@@ -851,17 +859,57 @@ def derive_values(source: Path) -> dict[str, str]:
         m = re.search(r"ansible_host:\s*([0-9.]+)", inv.read_text(encoding="utf-8"))
         if m:
             out["OBS_ES_URL"] = f"https://{m.group(1)}:9200"
-    # What core's `mise run dns:play:ntfy` generated (dns/NTFY.md): the private
-    # ntfy's address, the runner's token, and the token the Stop button sends.
-    cache = source.parent / REPO_KEYS["core"][1] / "dns/ansible/.secrets-cache"
-    for key, name in (("AGENT_NTFY_URL", "ntfy-base-url"),
-                      ("AGENT_NTFY_TOKEN", "ntfy-runner.token"),
-                      ("AGENT_NTFY_ACTION_TOKEN", "ntfy-actions.token")):
-        with contextlib.suppress(OSError):
-            value = (cache / name).read_text(encoding="utf-8").strip()
-            if value:
-                out[key] = value
+    # The private ntfy (core's dns/NTFY.md): its address as this machine's
+    # Tailscale knows the Pi, and the runner's token and the token the Stop
+    # button sends, from core's dns/secrets.yaml.
+    url = ntfy_url_from_tailscale()
+    if url:
+        out["AGENT_NTFY_URL"] = url
+    secrets = source.parent / REPO_KEYS["core"][1] / "dns/secrets.yaml"
+    for key, name in NTFY_SECRETS:
+        value = sops_value(secrets, name)
+        if value:
+            out[key] = value
     return out
+
+
+def ntfy_url_from_tailscale() -> str:
+    """https://<the Pi's tailnet name>:8443, or "" (with the reason) when this
+    machine's Tailscale is off or does not see the Pi."""
+    try:
+        res = subprocess.run(["tailscale", "status", "--json"], capture_output=True,
+                             text=True, check=False, timeout=15)
+        peers = (json.loads(res.stdout or "{}").get("Peer") or {}).values()
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        print(f"ntfy address: cannot read `tailscale status` ({e})", file=sys.stderr)
+        return ""
+    for peer in peers:
+        if peer.get("HostName") == NTFY_TAILNET_HOST and peer.get("DNSName"):
+            return f"https://{peer['DNSName'].rstrip('.')}:{NTFY_HTTPS_PORT}"
+    print(f"ntfy address: {NTFY_TAILNET_HOST} is not among this machine's tailnet peers "
+          "(Tailscale off here, or core's dns:play:ntfy not run yet)", file=sys.stderr)
+    return ""
+
+
+def sops_value(path: Path, key: str) -> str:
+    """One value of a sops file, decrypted with your age key into this process
+    only; never printed. "" (with the reason) when it cannot be read."""
+    if not path.exists():
+        print(f"{key}: {path} does not exist", file=sys.stderr)
+        return ""
+    try:
+        res = subprocess.run(["sops", "--decrypt", "--extract", f'["{key}"]', str(path)],
+                             capture_output=True, text=True, check=False, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"{key}: cannot run sops ({e})", file=sys.stderr)
+        return ""
+    if res.returncode != 0:
+        reason = (res.stderr.strip().splitlines() or [f"exit {res.returncode}"])[-1]
+        print(f"{key}: not read from {path} ({reason}); core's `mise run "
+              "secrets:generate` creates it", file=sys.stderr)
+        return ""
+    value = res.stdout.strip()
+    return "" if value == "CHANGE_ME" else value
 
 
 def ensure_ssh_keys() -> None:

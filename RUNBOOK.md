@@ -79,7 +79,7 @@ Three ingestion paths, and the reason for each:
 |---|---|---|
 | Nextcloud VM — CPU, RAM, disk, containers, logs | Elastic Agent, System + Docker integrations | Live |
 | Nextcloud app — users, shares, apps, free space | `nextcloud-exporter` → Prometheus integration | Live |
-| TrueNAS — pools, disks, ZFS, network, sensors | TrueNAS Reporting Exporter → `graphite_exporter` → Prometheus integration | Live |
+| TrueNAS — CPU and its temperature, disk I/O, network, load, ZFS ARC (no pool state, dataset space or disk temperature: TODO.md) | TrueNAS Reporting Exporter → `graphite_exporter` → Prometheus integration | Live |
 | Monitoring VM itself | Elastic Agent (it watches itself) | Live |
 | Pi-hole container — CPU, RAM, disk, query and FTL logs | Elastic Agent, System + Custom Logs (`dns-agents-policy`) | Live |
 | **Proxmox host** — node CPU/RAM, guest states, storage | `prometheus-pve-exporter` | **Scaffolded, off** |
@@ -228,12 +228,16 @@ TrueNAS 25.04 cut most of netdata's default collectors, so the Graphite feed
 carries only a fraction of what the mapping file expects:
 
 ```bash
-scp ansible/files/truenas/netdata.conf truenas_admin@192.168.1.214:/tmp/
-ssh truenas_admin@192.168.1.214
+scp -i ~/.ssh/truenas_admin ansible/files/truenas/netdata.conf truenas_admin@192.168.1.214:/tmp/
+ssh -i ~/.ssh/truenas_admin truenas_admin@192.168.1.214
 sudo cp /tmp/netdata.conf /etc/netdata/netdata.conf
 sudo chown root:root /etc/netdata/netdata.conf
 sudo systemctl restart netdata
 ```
+
+SSH takes only that key: password login is off on TrueNAS, so without `-i` it
+refuses even the right password. `sudo` then asks for `truenas_admin`'s own
+password.
 
 > **A TrueNAS update overwrites this file.** If NAS metrics go blank after an
 > upgrade, this is the first thing to re-apply. There is no way around it from
@@ -308,9 +312,10 @@ that one needs building by hand in Kibana. Tracked in
 
 ## Alerting
 
-Rules are code: `ansible/roles/kibana_alerting/defaults/main.yml` (eleven
-ES|QL rules: hosts silent, disks, memory, load, Nextcloud, TrueNAS, ZFS,
-DNS, SSH failures). Kibana's Basic licence cannot push, so a notifier on the
+Rules are code: `ansible/roles/kibana_alerting/defaults/main.yml` (eight
+live ES|QL rules: hosts silent, disks, memory, load, Nextcloud, TrueNAS
+silent, DNS, SSH failures; ZFS pool, TrueNAS space and disk temperature
+are parked until TrueNAS sends that data, TODO.md). Kibana's Basic licence cannot push, so a notifier on the
 Raspberry Pi polls the alerts every minute and publishes them to the private
 ntfy that core's `dns/` (group `ntfy`) runs there; the Pi rings a public doorbell for the
 phone. The design: [docs/ai-ops/architecture.md](docs/ai-ops/architecture.md);
@@ -326,8 +331,8 @@ Kibana rules ─▶ .alerts-* ◀── notifier (Pi, every minute) ─▶ priva
 
 Order, the first time (each step's play checks the one before):
 
-1. Core: `mise run dns:play:ntfy` (Tailscale, ntfy, doorbell; core's
-   `dns/NTFY.md` has the phone's setup).
+1. Core: `mise run secrets:generate` once, then `mise run dns:play:ntfy`
+   (Tailscale, ntfy, doorbell; core's `dns/NTFY.md` has the phone's setup).
 2. `mise run play playbooks/60-alerting.yml --check`: runs every query
    against the live data and prints what would fire now and the plan. Then
    without `--check`. It also mints two read-only API keys (notifier,
@@ -386,11 +391,12 @@ Scaffolded but off — `exporters_pve_enabled: false` in
 
 ## NAS hardware, beyond the pool
 
-The Graphite feed already carries disk I/O, temperature, ZFS ARC and pool
-capacity — most of what "monitor the NAS hardware" means in practice. What it
-does not carry is **SMART attributes** (reallocated and pending sector
-counts), which is what predicts a disk failure before the pool degrades.
-TrueNAS's own email alerts cover that today (see
+The Graphite feed carries disk I/O, CPU temperature and ZFS ARC. Checked
+against 30 days of data on 2026-11-21, it does **not** carry pool state,
+dataset space, disk temperature or **SMART attributes** (reallocated and
+pending sector counts, which predict a disk failure before the pool
+degrades), so the alert rules for the first three are parked (TODO.md).
+TrueNAS's own email alerts cover all of these today (see
 the core repo's [TrueNAS/README.md](https://github.com/colac/homelab-proxmox/blob/main/TrueNAS/README.md), Tier 1) and remain the thing that must
 not be turned off.
 
