@@ -84,7 +84,7 @@ kibana_alerting_rules:
     start: Top processes by CPU on the host (metrics-system.process-*), and I/O wait.
     esql: >-
       FROM metrics-system.load-*
-      | STATS load5 = ROUND(AVG(system.load.norm.5), 2) BY host.name
+      | STATS load5 = ROUND(AVG(`system.load.norm.5`), 2) BY host.name
       | WHERE load5 > {{ kibana_alerting_load_norm5 }}
 
   # The exporter scrapes Nextcloud through Caddy by its public name, so this
@@ -121,12 +121,18 @@ kibana_alerting_rules:
     start: Is TrueNAS up? Then its Graphite exporter setting (a TrueNAS update undoes netdata.conf).
     esql: >-
       FROM metrics-prometheus.collector-*
-      | WHERE prometheus.zfs_pool.value IS NOT NULL
+      | WHERE prometheus.labels.job == "truenas"
       | EVAL service = "truenas"
       | STATS last_seen = MAX(@timestamp) BY service
       | WHERE last_seen < NOW() - 15 minutes
 
+  # The next three are parked (absent) until there is data for them:
+  # TrueNAS's Graphite export sends no pool state, dataset space or disk
+  # temperature (checked 2026-11-21 over 30 days of metrics: no zfs_pool,
+  # disk_bytes_* or disk_temperature, mapped or not). TrueNAS's own alerts
+  # cover these meanwhile. TODO.md has the follow-up.
   - slug: zfs-pool-unhealthy
+    state: absent
     name: ZFS pool unhealthy
     severity: critical
     interval: 5m
@@ -141,6 +147,7 @@ kibana_alerting_rules:
       | STATS samples = COUNT(*) BY prometheus.labels.pool, prometheus.labels.state
 
   - slug: truenas-space
+    state: absent
     name: TrueNAS dataset filling up
     severity: warning
     interval: 5m
@@ -160,6 +167,7 @@ kibana_alerting_rules:
       | WHERE used_pct > {{ kibana_alerting_disk_pct }}
 
   - slug: disk-temperature
+    state: absent
     name: Disk hot
     severity: warning
     interval: 5m

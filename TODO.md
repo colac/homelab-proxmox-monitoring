@@ -57,11 +57,20 @@ given up (APM, tracing, the OTel demo).
       over but never delete, so the 100 GB data disk (`data_disk_size`, not
       `disk0_size`) fills eventually. Needs a delete phase sized against real
       ingest, which means measuring first
-- [ ] **Alerting rules.** Written (2026-11-19, not applied yet): eleven
-      ES|QL rules in `roles/kibana_alerting`, a notifier on the Pi that
+- [ ] **Alerting rules.** Written 2026-11-19; `--check` clean against live
+      data 2026-11-22, not applied yet: eight ES|QL rules in
+      `roles/kibana_alerting`, a notifier on the Pi that
       publishes them to core's private ntfy, and a test rule. Steps in
       [docs/ai-ops/deployment.md](docs/ai-ops/deployment.md). Tick once a
-      real run creates the rules and the test alert reaches the phone
+      real run creates the rules and the test alert reaches the phone.
+      Three more are parked (`state: absent`), next item
+- [ ] **TrueNAS pool, space and disk-temperature alerts.** The rules
+      `zfs-pool-unhealthy`, `truenas-space` and `disk-temperature` are
+      written but parked: TrueNAS's Graphite export sends no pool state,
+      dataset space or disk temperature (checked 2026-11-21, 30 days of
+      metrics). Needs another source, such as TrueNAS's API through an
+      exporter, or TrueNAS's own alerts forwarded to the private ntfy.
+      Meanwhile TrueNAS's own alerts cover them
 - [ ] **Watch DNS and the Proxmox node.** Both Pi-holes are agent targets,
       healthy on `dns-agents-policy` (`pihole-ct` 2026-10-08, `pihole-pi`
       2026-11-18); the `pihole-silent` rule covers DNS. The Proxmox node
