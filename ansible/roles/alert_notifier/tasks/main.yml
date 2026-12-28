@@ -1,0 +1,131 @@
+---
+# The alert notifier on the Pi: a Python script on a systemd timer, as a
+# DynamicUser with its credentials passed by LoadCredential.
+#
+# This is the third exception to "configure only this repo's host"
+# (AGENTS.md): the Pi belongs to core, which deploys ntfy on it (dns/NTFY.md). This
+# role adds one timer and reads what core leaves there; it changes nothing
+# of core's.
+
+- name: Check what core's dns:play:ntfy leaves on this host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ alert_notifier_ntfy_token_file }}"
+    - "{{ alert_notifier_actions_token_file }}"
+    - "{{ alert_notifier_public_url_file }}"
+    - "{{ es_shared_certs_dir }}/ca.crt"
+  register: _alert_notifier_prereqs
+
+- name: Stop if something is missing
+  ansible.builtin.assert:
+    that: _alert_notifier_prereqs.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      Missing on {{ inventory_hostname }}:
+      {{ _alert_notifier_prereqs.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}.
+      The ntfy files come from core's `mise run dns:play:ntfy`; the CA from
+      playbooks/20-elastic-certs.yml.
+    quiet: true
+
+- name: Check the notifier's API key is cached (playbooks/60-alerting.yml)
+  ansible.builtin.stat:
+    path: "{{ es_secrets_local_cache_dir }}/notifier_api_key.txt"
+  delegate_to: localhost
+  become: false
+  register: _alert_notifier_key
+
+- name: Stop if it is not
+  ansible.builtin.assert:
+    that: _alert_notifier_key.stat.exists
+    fail_msg: "No cached notifier API key: run playbooks/60-alerting.yml first."
+    quiet: true
+
+- name: Create the configuration directory
+  ansible.builtin.file:
+    path: /etc/homelab-notifier
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Install the API key
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.file', es_secrets_local_cache_dir ~ '/notifier_api_key.txt') }}\n"
+    dest: /etc/homelab-notifier/es-api.key
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Install the healthchecks.io ping URL (empty = no dead-man's switch)
+  ansible.builtin.copy:
+    content: "{{ alert_notifier_healthchecks_url }}\n"
+    dest: /etc/homelab-notifier/healthchecks.url
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the configuration
+  ansible.builtin.template:
+    src: notifier.env.j2
+    dest: /etc/homelab-notifier/notifier.env
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Run the notifier once
+
+- name: Create the program's directory
+  ansible.builtin.file:
+    path: /usr/local/lib/homelab-notifier
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the program
+  ansible.builtin.copy:
+    src: notifier.py
+    dest: /usr/local/lib/homelab-notifier/notifier.py
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Run the notifier once
+
+- name: Install the systemd units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - homelab-notifier.service
+    - homelab-notifier.timer
+  notify:
+    - Reload systemd
+    - Run the notifier once
+
+- name: Apply changes now (and run one poll if anything changed)
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the timer
+  ansible.builtin.systemd_service:
+    name: homelab-notifier.timer
+    enabled: true
+    state: started
+
+- name: Read the result of the last poll
+  ansible.builtin.command: systemctl show --property=Result --value homelab-notifier.service  # noqa: command-instead-of-module
+  register: _alert_notifier_result
+  changed_when: false
+  check_mode: false
+
+- name: Stop if the last poll failed
+  ansible.builtin.assert:
+    that: _alert_notifier_result.stdout == 'success'
+    fail_msg: >-
+      The last poll ended with "{{ _alert_notifier_result.stdout }}". See
+      journalctl -u homelab-notifier on {{ inventory_hostname }}.
+    quiet: true
+  when: not ansible_check_mode

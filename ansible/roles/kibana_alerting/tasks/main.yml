@@ -1,0 +1,219 @@
+---
+# Kibana alert rules (defaults/main.yml), then the read-only API keys.
+#
+# Same style as fleet_bootstrap: Kibana's API on 127.0.0.1, force_basic_auth
+# (Kibana sends no auth challenge), GET-by-id before any change. Order:
+#
+# 1. Validate every query against the live data, read-only. ES|QL rejects
+#    unknown indices and columns, so a wrong field name stops the run here,
+#    naming the rule, before anything is created.
+# 2. Read each rule from Kibana and print the plan, so --check is a full dry
+#    run: create, update, delete, unchanged.
+# 3. Apply it. Rules not declared here are never touched.
+#
+# Bodies are built as one Jinja expression each, so integers stay integers.
+
+- name: Wait for Kibana API status
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ kibana_port }}/api/status"
+    validate_certs: false
+  register: _kibana_alerting_kibana
+  until: _kibana_alerting_kibana.status == 200
+  retries: 30
+  delay: 10
+  check_mode: false
+
+- name: List the rules to manage, with their Kibana ids
+  ansible.builtin.set_fact:
+    _kibana_alerting_managed: >-
+      {{ _kibana_alerting_managed | default([])
+         + [item | combine({'id': ('homelab-alert-' ~ item.slug) | to_uuid,
+                            'state': item.state | default('present')})] }}
+  loop: "{{ kibana_alerting_rules + [kibana_alerting_test_rule] }}"
+  loop_control:
+    label: "{{ item.slug }}"
+
+# ---------------------------------------------------------------------------
+# 1. Validate
+# ---------------------------------------------------------------------------
+
+- name: Run every query against the live data (read-only)
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ es_http_port }}/_query"
+    method: POST
+    user: elastic
+    password: "{{ es_elastic_password }}"
+    force_basic_auth: true
+    ca_path: "{{ elastic_base_dir }}/elasticsearch/certs/ca.crt"
+    body_format: json
+    body:
+      query: "{{ item.esql }}"
+      filter:
+        range:
+          "@timestamp":
+            gte: "now-{{ item.window_size }}{{ item.window_unit }}"
+    status_code: [200, 400]
+  loop: "{{ _kibana_alerting_managed | selectattr('state', 'eq', 'present') | list }}"
+  loop_control:
+    label: "{{ item.slug }}"
+  register: _kibana_alerting_validation
+  delegate_to: "{{ groups['elasticsearch'][0] }}"
+  check_mode: false
+  no_log: true
+
+- name: Show each query Elasticsearch rejected
+  ansible.builtin.debug:
+    msg: "{{ item.item.slug }}: {{ item.json.error.reason | default(item.msg | default('no reason given')) }}"
+  loop: "{{ _kibana_alerting_validation.results | rejectattr('status', 'eq', 200) | list }}"
+  loop_control:
+    label: "{{ item.item.slug }}"
+
+- name: Stop if any query is invalid
+  ansible.builtin.assert:
+    that: _kibana_alerting_validation.results | rejectattr('status', 'eq', 200) | list | length == 0
+    fail_msg: >-
+      Invalid ES|QL in:
+      {{ _kibana_alerting_validation.results | rejectattr('status', 'eq', 200)
+         | map(attribute='item.slug') | join(', ') }}. The reasons are above.
+    quiet: true
+
+# A rule whose query returns rows now fires as soon as it is created.
+- name: Show what would fire now
+  ansible.builtin.debug:
+    msg: >-
+      {{ _kibana_alerting_validation.results
+         | map(attribute='item.slug')
+         | zip(_kibana_alerting_validation.results | map(attribute='json')
+               | map(attribute='values') | map('length'))
+         | map('join', ': ') | map('regex_replace', '$', ' row(s) now') | list }}
+
+# ---------------------------------------------------------------------------
+# 2. Plan
+# ---------------------------------------------------------------------------
+
+- name: Read each rule as Kibana has it
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ kibana_port }}/api/alerting/rule/{{ item.id }}"
+    validate_certs: false
+    user: elastic
+    password: "{{ es_elastic_password }}"
+    force_basic_auth: true
+    status_code: [200, 404]
+  loop: "{{ _kibana_alerting_managed }}"
+  loop_control:
+    label: "{{ item.slug }}"
+  register: _kibana_alerting_existing
+  check_mode: false
+  no_log: true
+
+- name: Work out what to change
+  ansible.builtin.set_fact:
+    _kibana_alerting_plan: "{{ _kibana_alerting_plan | default([]) + [_kibana_alerting_step] }}"
+  loop: "{{ _kibana_alerting_existing.results }}"
+  loop_control:
+    label: "{{ item.item.slug }}"
+  vars:
+    _kibana_alerting_rule: "{{ item.item }}"
+    _kibana_alerting_have: "{{ item.json if item.status == 200 else {} }}"
+    _kibana_alerting_want: >-
+      {{ {'name': _kibana_alerting_rule.name,
+          'tags': ['managed-by:ansible', 'rule:' ~ _kibana_alerting_rule.slug,
+                   'severity:' ~ _kibana_alerting_rule.severity],
+          'schedule': {'interval': _kibana_alerting_rule.interval},
+          'params': {'searchType': 'esqlQuery',
+                     'esqlQuery': {'esql': _kibana_alerting_rule.esql},
+                     'timeField': '@timestamp',
+                     'timeWindowSize': _kibana_alerting_rule.window_size | int,
+                     'timeWindowUnit': _kibana_alerting_rule.window_unit,
+                     'threshold': [0],
+                     'thresholdComparator': '>',
+                     'size': 100,
+                     'groupBy': 'row'},
+          'actions': [],
+          'alert_delay': {'active': _kibana_alerting_rule.consecutive | default(1) | int}} }}
+    _kibana_alerting_differs: >-
+      {{ _kibana_alerting_have.name | default('') != _kibana_alerting_want.name
+         or (_kibana_alerting_have.tags | default([]) | sort) != (_kibana_alerting_want.tags | sort)
+         or _kibana_alerting_have.schedule.interval | default('') != _kibana_alerting_want.schedule.interval
+         or _kibana_alerting_have.params.esqlQuery.esql | default('') != _kibana_alerting_want.params.esqlQuery.esql
+         or _kibana_alerting_have.params.timeWindowSize | default(0) | int != _kibana_alerting_want.params.timeWindowSize
+         or _kibana_alerting_have.params.timeWindowUnit | default('') != _kibana_alerting_want.params.timeWindowUnit
+         or _kibana_alerting_have.alert_delay.active | default(1) | int != _kibana_alerting_want.alert_delay.active }}
+    _kibana_alerting_action: >-
+      {{ (('delete' if item.status == 200 else 'absent') if _kibana_alerting_rule.state == 'absent'
+          else ('create' if item.status == 404
+                else ('update' if _kibana_alerting_differs | bool else 'unchanged'))) }}
+    _kibana_alerting_step: >-
+      {{ {'slug': _kibana_alerting_rule.slug, 'id': _kibana_alerting_rule.id,
+          'action': _kibana_alerting_action | trim, 'body': _kibana_alerting_want} }}
+
+- name: Show the plan
+  ansible.builtin.debug:
+    msg: >-
+      {{ _kibana_alerting_plan | default([]) | map(attribute='slug')
+         | zip(_kibana_alerting_plan | default([]) | map(attribute='action'))
+         | map('join', ': ') | list }}
+
+# ---------------------------------------------------------------------------
+# 3. Apply
+# ---------------------------------------------------------------------------
+
+- name: Create the new rules
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ kibana_port }}/api/alerting/rule/{{ item.id }}"
+    method: POST
+    validate_certs: false
+    user: elastic
+    password: "{{ es_elastic_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    body_format: json
+    body: "{{ item.body | combine({'rule_type_id': '.es-query', 'consumer': 'stackAlerts', 'enabled': true}) }}"
+    status_code: 200
+  loop: "{{ _kibana_alerting_plan | default([]) | selectattr('action', 'eq', 'create') | list }}"
+  loop_control:
+    label: "{{ item.slug }}"
+  changed_when: true
+  no_log: true
+
+# PUT takes no rule_type_id, consumer or enabled: a rule a human disabled in
+# Kibana stays disabled.
+- name: Update the changed rules
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ kibana_port }}/api/alerting/rule/{{ item.id }}"
+    method: PUT
+    validate_certs: false
+    user: elastic
+    password: "{{ es_elastic_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    body_format: json
+    body: "{{ item.body }}"
+    status_code: 200
+  loop: "{{ _kibana_alerting_plan | default([]) | selectattr('action', 'eq', 'update') | list }}"
+  loop_control:
+    label: "{{ item.slug }}"
+  changed_when: true
+  no_log: true
+
+- name: Delete the rules marked absent
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:{{ kibana_port }}/api/alerting/rule/{{ item.id }}"
+    method: DELETE
+    validate_certs: false
+    user: elastic
+    password: "{{ es_elastic_password }}"
+    force_basic_auth: true
+    headers:
+      kbn-xsrf: "true"
+    status_code: [200, 204, 404]
+  loop: "{{ _kibana_alerting_plan | default([]) | selectattr('action', 'eq', 'delete') | list }}"
+  loop_control:
+    label: "{{ item.slug }}"
+  changed_when: true
+  no_log: true
+
+- name: Read-only API keys
+  ansible.builtin.import_tasks: api_keys.yml

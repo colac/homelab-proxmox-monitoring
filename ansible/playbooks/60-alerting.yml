@@ -1,0 +1,13 @@
+---
+# Kibana alert rules as code, and the read-only API keys that read their
+# alerts (the notifier's and the agent's). docs/ai-ops/architecture.md.
+#
+#   mise run play playbooks/60-alerting.yml --check     # validates every query, prints the plan
+#   mise run play playbooks/60-alerting.yml
+#   mise run play playbooks/60-alerting.yml -e kibana_alerting_test=present   # a test alert
+- name: Kibana alert rules and read-only API keys
+  hosts: kibana
+  become: true
+  gather_facts: false
+  roles:
+    - kibana_alerting

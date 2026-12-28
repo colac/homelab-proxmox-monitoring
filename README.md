@@ -29,7 +29,7 @@ flowchart LR
   subgraph core["core repo (pinned tags)"]
     tpl["Packer template<br/>ubuntu-26.04-template"]
     mod["base-vm module"]
-    col["colac.homelab<br/>common · docker_data · update"]
+    col["colac.homelab<br/>common · docker_data · agent_access · update"]
   end
 
   subgraph mon["monitoring VM — this repo"]
@@ -79,14 +79,23 @@ Fleet-managed agents and the path to OSQuery/Elastic Security were not.
 | Contract | Direction | Where it is pinned |
 |---|---|---|
 | Template `ubuntu-26.04-template`, with the ES prerequisites baked in | core → here | `terraform/variables.tf` `template_name` |
-| `base-vm` module | core → here | `terraform/main.tf` `?ref=v2.3.0` |
-| `colac.homelab` collection | core → here | `ansible/requirements.yml` `version: v2.3.0` |
+| `base-vm` module | core → here | `terraform/main.tf` `?ref=v2.6.0` |
+| `colac.homelab` collection | core → here | `ansible/requirements.yml` `version: v2.6.0` |
 | Agent targets (the hosts to enroll) | core, workloads → here | `ansible/inventory/hosts.yml` (hand-authored) |
 | Update procedure (`colac.homelab.update`): this VM's targets, components and checks | core → here | `ansible/playbooks/90-update.yml`, `ansible/inventory/group_vars/update_targets.yml` |
 | The Proxmox node, for this VM's pre-update snapshots | core → here | `ansible/update/proxmox.yml` (hand-authored, git-ignored) |
 | VM name, as a guest covered by an update procedure | here → core | `update_guests_elsewhere` in core's `updates/inventory/group_vars/all.yml` |
 | `nextcloud_serverinfo_token` minted on the Nextcloud VM | workloads → here | this repo's `secrets.yaml` |
 | DNS: `kibana.<zone>` → this VM | here → core | `pihole_local_records` in core's [`dns/`](https://github.com/colac/homelab-proxmox/blob/main/dns/README.md) — a PR to core |
+
+## Alerting and AI-assisted operations
+
+Kibana alert rules as code, a notifier on core's Raspberry Pi that sends them
+to a private ntfy (the phone, over Tailscale) and to an investigation runner
+that starts Claude Code under limits, and a limited AI account on every
+host. [docs/ai-ops/architecture.md](docs/ai-ops/architecture.md) (what and
+why), [deployment.md](docs/ai-ops/deployment.md) (the steps),
+[operations.md](docs/ai-ops/operations.md) (day to day).
 
 ## Quick start
 

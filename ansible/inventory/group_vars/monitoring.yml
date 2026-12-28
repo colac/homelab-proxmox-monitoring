@@ -148,3 +148,14 @@ exporters_pve_port: 9221
 # Read-only PVEAuditor token, from secrets.yaml via .mise/sops-exec.
 pve_exporter_token_id: "{{ lookup('env', 'PVE_EXPORTER_TOKEN_ID') }}"
 pve_exporter_token_secret: "{{ lookup('env', 'PVE_EXPORTER_TOKEN_SECRET') }}"
+
+# ---------------------------------------------------------------------------
+# The AI agent's limited account (playbooks/05-agent-access.yml,
+# colac.homelab.agent_access). Read tier always; the act tier stays off
+# until the approval flow exists (docs/ai-ops/architecture.md). Restarts
+# only of these, at most once per target per 6 hours. Elasticsearch is not
+# listed: a single node with the only copy of the data restarts by hand.
+# ---------------------------------------------------------------------------
+agent_access_restart_units: [elastic-agent]
+agent_access_restart_containers: [kibana, fleet-server, exporter-graphite, exporter-nextcloud, exporter-pve]
+agent_access_free_disk: [journal, apt, docker-images]

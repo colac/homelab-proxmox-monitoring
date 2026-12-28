@@ -1,0 +1,24 @@
+---
+# The alert notifier (files/notifier.py), deployed to the hosts in group
+# `notifier`: the Raspberry Pi, which runs core's private ntfy (dns/NTFY.md).
+# docs/ai-ops/architecture.md.
+
+# How often it polls. Rules run every 1 to 5 minutes; a poll is one search.
+alert_notifier_interval: 1min
+
+# Topics on the private ntfy: a contract with core's
+# dns/ansible/inventory/group_vars/ntfy.yml.
+alert_notifier_topic: homelab-alerts
+alert_notifier_control_topic: homelab-control
+
+# What core's dns:play:ntfy leaves on the host (dns/NTFY.md, "What other
+# repos rely on").
+alert_notifier_ntfy_url: http://127.0.0.1:2586
+alert_notifier_ntfy_token_file: /etc/ntfy/clients/notifier.token
+alert_notifier_actions_token_file: /etc/ntfy/clients/actions.token
+alert_notifier_public_url_file: /etc/ntfy/base-url
+
+# The dead-man's switch: a healthchecks.io check's ping URL, pinged after
+# every successful poll. secrets.yaml: healthchecks_ping_url (optional;
+# empty = no ping).
+alert_notifier_healthchecks_url: "{{ lookup('env', 'HEALTHCHECKS_PING_URL') }}"

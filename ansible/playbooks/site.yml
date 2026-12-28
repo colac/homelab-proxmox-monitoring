@@ -31,5 +31,11 @@
   import_playbook: 45-exporters.yml
 - name: Elastic Agents
   import_playbook: 50-elastic-agent.yml
+# Alert rules and the read-only API keys; then the notifier on the Pi, which
+# needs core's `mise run dns:play:ntfy` (ntfy) to have run.
+- name: Alert rules
+  import_playbook: 60-alerting.yml
+- name: Alert notifier
+  import_playbook: 65-notifier.yml
 - name: Health check
   import_playbook: 99-healthcheck.yml

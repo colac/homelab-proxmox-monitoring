@@ -1,0 +1,14 @@
+---
+# The AI agent's limited account on the monitoring VM
+# (colac.homelab.agent_access, core v2.6.0 or later; until that tag exists,
+# `mise run deps:dev`). Needs the agent's keys on this machine first:
+# `mise run agent install`. Not in site.yml: it depends on that laptop step.
+#
+#   mise run play playbooks/05-agent-access.yml --check --diff
+#   mise run play playbooks/05-agent-access.yml
+- name: AI agent account
+  hosts: monitoring
+  become: true
+  gather_facts: false
+  roles:
+    - colac.homelab.agent_access
